@@ -23,10 +23,10 @@ Written from a build on an Intel Mac mini, macOS 15, Immich v4, in December 2026
 - [Step 8: Connect the Mac and the server with WireGuard](#step-8-connect-the-mac-and-the-server-with-wireguard)
 - [Step 9: Add HTTPS with Caddy (on the VM)](#step-9-add-https-with-caddy-on-the-vm)
 - [Step 10: Start everything by itself after a reboot](#step-10-start-everything-by-itself-after-a-reboot)
-- [Step 11: Set up the iPhone](#step-11-set-up-the-iphone)
-- [Step 12: Back it up](#step-12-back-it-up)
+- [Step 11: Lock it down](#step-11-lock-it-down)
+- [Step 12: Set up the iPhone](#step-12-set-up-the-iphone)
+- [Step 13: Back it up](#step-13-back-it-up)
 - [Optional: one album per person](#optional-one-album-per-person)
-- [Security](#security)
 - [Keeping it healthy](#keeping-it-healthy)
 
 ## Before you start
@@ -298,7 +298,50 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.orbstack-keepa
 
 **Check:** restart the Mac, touch nothing for five minutes, then open the site from your phone. This test has not yet been recorded as passed on the original build, so do run it.
 
-## Step 11: Set up the iPhone
+## Step 11: Lock it down
+
+Your login page is on the public internet, so do this before you start using it. First check these:
+
+- **Immich:** a long, unique password for every account. Remove shared links you no longer need.
+- **Cloud server:** SSH by key only. `sudo sshd -T | grep -i passwordauthentication` should say `no`. If your home IP is fixed, allow port 22 from that address only.
+- **Mac:** the cloud server can reach anything on the Mac that listens on the network, not just Immich. In **System Settings → General → Sharing**, turn off Remote Login, Screen Sharing and File Sharing unless you need them. Turn on the firewall (**Network → Firewall**), but not "Block all incoming connections", then repeat the check in step 8.
+- **DNS:** turn on two-factor sign-in where your hostname is managed.
+- **Updates:** keep Immich, macOS and the server up to date.
+
+### Limit wrong passwords (on the VM)
+
+[fail2ban](https://github.com/fail2ban/fail2ban) blocks an address for 1 hour after 5 wrong passwords in 10 minutes. Caddy has to write a log for it to read, without request or response headers. On the VM:
+
+```bash
+git clone https://github.com/karthikeyan-mac/immich-home-server.git ~/immich-home-server
+cd ~/immich-home-server
+sudo apt install -y fail2ban
+nano config/Caddyfile      # replace photos.example.com with your hostname
+sudo cp config/Caddyfile /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+sudo cp config/fail2ban/immich-caddy.filter.conf /etc/fail2ban/filter.d/immich-caddy.conf
+sudo cp config/fail2ban/immich.jail.local /etc/fail2ban/jail.d/immich.local
+sudo systemctl restart fail2ban
+```
+
+**Check:** `sudo fail2ban-client status immich-caddy` lists the jail. Everyone behind one home connection shares an address, so they are blocked together. To unblock: `sudo fail2ban-client set immich-caddy unbanip <IP>`.
+
+Ubuntu's image also runs `rpcbind`, which this setup does not need: `sudo systemctl disable --now rpcbind.socket rpcbind`.
+
+### Let the server reach Immich and nothing else (on the Mac)
+
+A packet filter rule set lets the cloud server reach only port 2283 on the Mac. It also closes that port to your home network: `http://localhost:2283` still works on the Mac, and phones use the public HTTPS address.
+
+```zsh
+cd ~/immich-home-server
+sudo zsh config/mac-firewall/install.sh
+```
+
+**Check:** the script prints the active rules and `{"res":"pong"}`, and the check in step 8 still passes. After your next restart, run `sudo pfctl -a immich -sr` to confirm the rules loaded; this has not yet been tested on the original build.
+
+To undo: `sudo zsh config/mac-firewall/install.sh remove`.
+
+## Step 12: Set up the iPhone
 
 1. Install **Immich** from the App Store.
 2. Server URL: `https://photos.example.com`. Log in.
@@ -307,7 +350,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.orbstack-keepa
 
 **Check:** with Wi-Fi off, you can browse photos and upload one.
 
-## Step 12: Back it up
+## Step 13: Back it up
 
 A photo server is **not** a backup. Keep a second copy of:
 
@@ -353,51 +396,8 @@ python3 config/person-albums.py --apply
 
 Delete the key when you are done.
 
-## Security
-
-Your login page is on the public internet, so check these:
-
-- **Immich:** a long, unique password for every account. Remove shared links you no longer need.
-- **Cloud server:** SSH by key only. `sudo sshd -T | grep -i passwordauthentication` should say `no`. If your home IP is fixed, allow port 22 from that address only.
-- **Mac:** the cloud server can reach anything on the Mac that listens on the network, not just Immich. In **System Settings → General → Sharing**, turn off Remote Login, Screen Sharing and File Sharing unless you need them. Turn on the firewall (**Network → Firewall**), but not "Block all incoming connections", then repeat the check in step 8.
-- **DNS:** turn on two-factor sign-in where your hostname is managed.
-- **Updates:** keep Immich, macOS and the server up to date.
-
-### Limit wrong passwords (on the VM)
-
-[fail2ban](https://github.com/fail2ban/fail2ban) blocks an address for 1 hour after 5 wrong passwords in 10 minutes. Caddy has to write a log for it to read, without request or response headers. On the VM:
-
-```bash
-git clone https://github.com/karthikeyan-mac/immich-home-server.git ~/immich-home-server
-cd ~/immich-home-server
-sudo apt install -y fail2ban
-nano config/Caddyfile      # replace photos.example.com with your hostname
-sudo cp config/Caddyfile /etc/caddy/Caddyfile
-sudo systemctl reload caddy
-sudo cp config/fail2ban/immich-caddy.filter.conf /etc/fail2ban/filter.d/immich-caddy.conf
-sudo cp config/fail2ban/immich.jail.local /etc/fail2ban/jail.d/immich.local
-sudo systemctl restart fail2ban
-```
-
-**Check:** `sudo fail2ban-client status immich-caddy` lists the jail. Everyone behind one home connection shares an address, so they are blocked together. To unblock: `sudo fail2ban-client set immich-caddy unbanip <IP>`.
-
-Ubuntu's image also runs `rpcbind`, which this setup does not need: `sudo systemctl disable --now rpcbind.socket rpcbind`.
-
-### Let the server reach Immich and nothing else (on the Mac)
-
-A packet filter rule set lets the cloud server reach only port 2283 on the Mac. It also closes that port to your home network: `http://localhost:2283` still works on the Mac, and phones use the public HTTPS address.
-
-```zsh
-cd ~/immich-home-server
-sudo zsh config/mac-firewall/install.sh
-```
-
-**Check:** the script prints the active rules and `{"res":"pong"}`, and the check in step 8 still passes. After your next restart, run `sudo pfctl -a immich -sr` to confirm the rules loaded; this has not yet been tested on the original build.
-
-To undo: `sudo zsh config/mac-firewall/install.sh remove`.
-
 ## Keeping it healthy
 
 - **Update Immich:** read the release notes first; see [updating-immich.md](docs/updating-immich.md).
 - **Update the VM:** `sudo apt update && sudo apt -y upgrade`
-- **Something broke?** Check OrbStack is running, then `docker compose ps` on the Mac and `sudo wg show` on both ends. If the site refuses to connect from one network only, fail2ban may have blocked that address (see [Security](#security)).
+- **Something broke?** Check OrbStack is running, then `docker compose ps` on the Mac and `sudo wg show` on both ends. If the site refuses to connect from one network only, fail2ban may have blocked that address (see [step 11](#step-11-lock-it-down)).
