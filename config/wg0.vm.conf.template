@@ -1,0 +1,9 @@
+# /etc/wireguard/wg0.conf on the VM. Replace <VM_PRIVATE_KEY> from /etc/wireguard/server.key (never commit).
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = <VM_PRIVATE_KEY>
+
+[Peer]
+PublicKey = <MAC_PUBLIC_KEY>
+AllowedIPs = 10.8.0.2/32

@@ -1,0 +1,6 @@
+services:
+  immich-server:
+    volumes:
+      - /Users/<USER>/Pictures/MyPhotos:/mnt/photos:ro
+      # Optional: a OneDrive folder mounted in place (needs "Always keep on device" in OneDrive)
+      # - /Users/<USER>/Library/CloudStorage/OneDrive-<ORG>/<FOLDER>:/mnt/onedrive/<name>:ro

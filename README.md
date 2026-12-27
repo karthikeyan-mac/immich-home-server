@@ -1,0 +1,324 @@
+# Immich on a home Mac, reachable from anywhere
+
+A self-hosted alternative to Google Photos and iCloud Photos: your originals stay on a Mac at home, the phone app works from anywhere over HTTPS, no VPN app is needed, and there is no new monthly bill.
+
+![Architecture](docs/architecture.svg)
+
+## Step-by-step setup
+
+The complete configuration, in order, from a bare Mac to photos on your phone. Each step ends with a **check**; don't move on until it passes. Problems met along the way are in [troubleshooting](docs/troubleshooting.md).
+
+Written from a build on an Intel Mac mini, macOS 15, Immich v4, in December 2026. Menus, versions and prices change.
+
+```
+iPhone ──HTTPS──▶ Oracle free VM (Caddy) ──WireGuard──▶ Mac at home (Immich + photos)
+```
+
+## Before you start
+
+You need:
+
+- A Mac that can stay on (macOS 14 or later), with enough disk for your photos plus 10–20% for thumbnails and video transcodes
+- An Oracle Cloud account (Always Free; a card is needed for verification)
+- A hostname: your own domain, or a free one such as DuckDNS
+- A second drive for backups
+
+Replace these placeholders throughout. **Never put private keys, `.env` files or passwords in Git or a chat.**
+
+| Placeholder | Meaning |
+|---|---|
+| `photos.example.com` | your hostname |
+| `<VM_PUBLIC_IP>` | the VM's reserved public IP |
+| `<USER>` | your macOS short username |
+| `<VM_PUBLIC_KEY>`, `<MAC_PUBLIC_KEY>` | WireGuard public keys |
+
+**Apple Silicon Mac?** Use Homebrew instead of MacPorts, and `/opt/homebrew` wherever this guide says `/opt/local`. That path is untested.
+
+---
+
+## Step 1: Keep the Mac awake
+
+```zsh
+sudo pmset -a sleep 0
+sudo pmset -a disksleep 0
+sudo pmset -a autorestart 1     # power back on after a power cut
+```
+
+In System Settings:
+
+- **Users & Groups → Automatic login** for your user. FileVault must be off for this, which means anyone with the Mac in their hands can read the disk. Decide which matters more to you.
+- **General → Software Update:** turn off automatic restarts.
+
+**Check:** `pmset -g` shows `sleep 0` and `autorestart 1`.
+
+## Step 2: Install the container engine
+
+1. Download [OrbStack](https://orbstack.dev) for your chip and move it to Applications.
+2. Open it, then **Settings → General → Start at login**.
+
+**Check:** `docker compose version` prints version 2 or later.
+
+## Step 3: Install Immich
+
+```zsh
+mkdir -p ~/immich/library && cd ~/immich
+curl -fLO https://github.com/immich-app/immich/releases/latest/download/docker-compose.yml
+curl -fL -o .env https://github.com/immich-app/immich/releases/latest/download/example.env
+openssl rand -hex 24      # this is your database password
+```
+
+Edit `.env` (template: [`config/env.example`](config/env.example)) and leave the other lines as downloaded:
+
+```
+UPLOAD_LOCATION=/Users/<USER>/immich/library
+DB_DATA_LOCATION=pgdata
+DB_PASSWORD=<the password you just generated>
+TZ=Europe/London   # use your time zone
+```
+
+At the bottom of `docker-compose.yml`, add `pgdata:` under `volumes:`. The database must live in a named volume; it will not start from a Mac folder.
+
+```yaml
+volumes:
+  model-cache:
+  pgdata:
+```
+
+```zsh
+chmod 600 .env
+docker compose up -d
+```
+
+**Check:** `docker compose ps` shows four healthy containers. Then open `http://localhost:2283` and create the admin account with a long, unique password, because it will face the internet.
+
+## Step 4: Add your existing photos, read-only
+
+Create `~/immich/docker-compose.override.yml`:
+
+```yaml
+services:
+  immich-server:
+    volumes:
+      - /Users/<USER>/Pictures/MyPhotos:/mnt/photos:ro
+```
+
+`:ro` means Immich can read your originals but cannot change or delete them. It also means edits to details such as location are not saved for these photos.
+
+```zsh
+docker compose up -d
+docker compose exec immich-server ls /mnt/photos
+```
+
+If you see "permission denied", allow OrbStack under **System Settings → Privacy & Security**, then `docker compose restart immich-server`.
+
+In Immich: **Administration → External Libraries → Create library**, add the import path `/mnt/photos`, then **Scan**. Don't point it at a `.photoslibrary` package; export the originals to a normal folder first.
+
+**Check:** photos appear in the timeline.
+
+### Optional: OneDrive folders, without a second library on disk
+
+In OneDrive, set each folder to **Always keep on device**. Add a mount per folder to the override file:
+
+```yaml
+      - /Users/<USER>/Library/CloudStorage/OneDrive-<ORG>/<FOLDER>:/mnt/onedrive/<name>:ro
+```
+
+Run `docker compose up -d`, create a **second** external library with `/mnt/onedrive/<name>` as its import path, and add the exclusion patterns `**/desktop.ini`, `**/~$*` and `**/.*`.
+
+## Step 5: Configure Immich
+
+| Setting | Where | What to set |
+|---|---|---|
+| Job concurrency | Administration → Settings → Job Settings | For the first import on a 6-core Mac, about 4 each for thumbnails, smart search and face detection |
+| Faces | Administration → Settings → Machine Learning → Facial Recognition | Keep the defaults. If look-alikes get mixed up, lower the maximum distance |
+| Database backup | Administration → Settings → Backup | Make sure it is on |
+| External domain | Administration → Settings → Server | `https://photos.example.com` (after step 9) |
+
+Then wait. Watch **Administration → Job Queues**; on an Intel Mac mini, allow 6–15 hours for about 100 GB. When the queues are empty:
+
+- Name faces under **Explore → People**, and merge any person who appears twice.
+- If some photos or videos still lack thumbnails or faces, run that job again with **Missing**.
+
+## Step 6: Create the free cloud server
+
+On the Mac, make an SSH key:
+
+```zsh
+ssh-keygen -t ed25519 -f ~/.ssh/oracle_photos -C "photos-vm"
+cat ~/.ssh/oracle_photos.pub
+```
+
+At [Oracle Cloud Free Tier](https://www.oracle.com/cloud/free/), pick the home region nearest you (it can't be changed later), and don't upgrade to Pay As You Go. Then **Compute → Instances → Create**:
+
+- Shape `VM.Standard.E2.1.Micro` (choose this first)
+- Image: Ubuntu 22.04 or 24.04, x86_64
+- A public subnet with a public IPv4 address
+- Paste your public SSH key
+
+Give it a **reserved** public IP (Networking → Reserved public IPs), so the address never changes.
+
+Open these in the subnet's security list, source `0.0.0.0/0`: **TCP 80, TCP 443, UDP 51820**.
+
+Ubuntu on Oracle has its own firewall too. Connect with `ssh -i ~/.ssh/oracle_photos ubuntu@<VM_PUBLIC_IP>` and run:
+
+```bash
+sudo apt update && sudo apt -y upgrade
+sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+sudo iptables -I INPUT 1 -p tcp --dport 80 -j ACCEPT
+sudo iptables -I INPUT 1 -p tcp --dport 443 -j ACCEPT
+sudo iptables -I INPUT 1 -p udp --dport 51820 -j ACCEPT
+sudo DEBIAN_FRONTEND=noninteractive apt -y install iptables-persistent
+sudo netfilter-persistent save
+```
+
+**Check:** you can log in again after `sudo reboot`.
+
+## Step 7: Point your hostname at the server
+
+Add an **A record** for `photos` with the value `<VM_PUBLIC_IP>`. With DuckDNS, paste the IP into the "current ip" box.
+
+**Check:** `dig +short photos.example.com` prints the IP.
+
+## Step 8: Connect the Mac and the server with WireGuard
+
+**On the VM**, make its key:
+
+```bash
+sudo apt -y install wireguard
+umask 077
+wg genkey | sudo tee /etc/wireguard/server.key | wg pubkey | sudo tee /etc/wireguard/server.pub
+```
+
+The line printed is `<VM_PUBLIC_KEY>`.
+
+**On the Mac**, install [MacPorts](https://www.macports.org/install.php) (after `xcode-select --install`), then:
+
+```zsh
+sudo port install wireguard-tools
+mkdir -p ~/wg && cd ~/wg
+umask 077
+wg genkey | tee mac.key | wg pubkey > mac.pub
+cat mac.pub        # <MAC_PUBLIC_KEY>
+```
+
+**On the VM:**
+
+```bash
+sudo tee /etc/wireguard/wg0.conf >/dev/null <<EOF
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = $(sudo cat /etc/wireguard/server.key)
+
+[Peer]
+PublicKey = <MAC_PUBLIC_KEY>
+AllowedIPs = 10.8.0.2/32
+EOF
+sudo chmod 600 /etc/wireguard/wg0.conf
+sudo systemctl enable --now wg-quick@wg0
+```
+
+**On the Mac:**
+
+```zsh
+sudo mkdir -p /opt/local/etc/wireguard
+sudo tee /opt/local/etc/wireguard/wg0.conf >/dev/null <<EOF
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = $(cat ~/wg/mac.key)
+
+[Peer]
+PublicKey = <VM_PUBLIC_KEY>
+Endpoint = <VM_PUBLIC_IP>:51820
+AllowedIPs = 10.8.0.1/32
+PersistentKeepalive = 25
+EOF
+sudo chmod 600 /opt/local/etc/wireguard/wg0.conf
+sudo /opt/local/bin/wg-quick up wg0
+```
+
+**Check, from the VM:** `sudo wg show` shows a recent handshake, and `curl http://10.8.0.2:2283/api/server/ping` returns `{"res":"pong"}`.
+
+## Step 9: Add HTTPS with Caddy (on the VM)
+
+```bash
+sudo apt install -y debian-keyring debian-archive-keyring apt-transport-https curl gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list
+sudo apt update && sudo apt install -y caddy
+
+sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'
+photos.example.com {
+    reverse_proxy 10.8.0.2:2283
+}
+EOF
+sudo systemctl reload caddy
+```
+
+**Check:** `https://photos.example.com` shows the Immich login with a valid certificate. Now set the external domain from step 5.
+
+## Step 10: Start everything by itself after a reboot
+
+The server side already does. On the Mac, install the two launch files. Run this from your copy of this repository:
+
+```zsh
+# WireGuard at boot (Apple Silicon: use com.local.wg-quick.homebrew.plist)
+sudo cp config/com.local.wg-quick.plist /Library/LaunchDaemons/com.local.wg-quick.plist
+sudo chown root:wheel /Library/LaunchDaemons/com.local.wg-quick.plist
+sudo chmod 644 /Library/LaunchDaemons/com.local.wg-quick.plist
+
+# Reopen OrbStack if it stops
+mkdir -p ~/Library/LaunchAgents
+cp config/com.local.orbstack-keepalive.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.orbstack-keepalive.plist
+```
+
+**Check:** restart the Mac, touch nothing for five minutes, then open the site from your phone. This test has not yet been recorded as passed on the original build, so do run it.
+
+## Step 11: Set up the iPhone
+
+1. Install **Immich** from the App Store.
+2. Server URL: `https://photos.example.com`. Log in.
+3. Tap the cloud icon, choose the albums to back up, and turn on background backup.
+4. For the first big upload, keep the app open and the phone charging.
+
+**Check:** with Wi-Fi off, you can browse photos and upload one.
+
+## Step 12: Back it up
+
+A photo server is **not** a backup. Keep a second copy of:
+
+| What | Where it is |
+|---|---|
+| Original photos | your photo folders |
+| Phone uploads and database dumps | `~/immich/library` |
+| Configuration | `~/immich/.env` and the two compose files |
+| Keys | `~/wg`, `~/.ssh/oracle_photos` |
+
+Time Machine can cover these; check that none of them is excluded. A draft `rsync` script is in [`config/backup-photos.sh`](config/backup-photos.sh), not yet tested.
+
+**Check:** a `.sql.gz` file appears in `~/immich/library/backups`, and you can restore a photo from the backup drive.
+
+## Optional: one album per person
+
+The script in [`config/`](config/) creates albums through the Immich API. It only prints what it would do until you add `--apply`. On a re-run the preview may count photos already in an album; Immich skips those.
+
+`person-albums.py` makes one album per named person.
+
+Create an API key (**Account Settings → API Keys**) with `asset.read`, `album.read`, `album.create`, `albumAsset.create` and `person.read`. In your own Terminal:
+
+```zsh
+read -rs "IMMICH_API_KEY?API key: " && export IMMICH_API_KEY
+python3 config/person-albums.py            # preview
+python3 config/person-albums.py --apply
+```
+
+Delete the key when you are done.
+
+## Keeping it healthy
+
+- **Update Immich:** read the release notes first; see [updating-immich.md](docs/updating-immich.md).
+- **Update the VM:** `sudo apt update && sudo apt -y upgrade`
+- **Something broke?** Check OrbStack is running, then `docker compose ps` on the Mac and `sudo wg show` on both ends. See the [troubleshooting table](docs/troubleshooting.md).

@@ -1,0 +1,10 @@
+# MacPorts (Intel): /opt/local/etc/wireguard/wg0.conf   Homebrew (Apple Silicon): /opt/homebrew/etc/wireguard/wg0.conf
+[Interface]
+Address = 10.8.0.2/24
+PrivateKey = <MAC_PRIVATE_KEY>
+
+[Peer]
+PublicKey = <VM_PUBLIC_KEY>
+Endpoint = <VM_PUBLIC_IP>:51820
+AllowedIPs = 10.8.0.1/32
+PersistentKeepalive = 25
