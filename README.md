@@ -10,9 +10,24 @@ The complete configuration, in order, from a bare Mac to photos on your phone. E
 
 Written from a build on an Intel Mac mini, macOS 15, Immich v4, in December 2026. Menus, versions and prices change.
 
-```
-iPhone ──HTTPS──▶ Oracle free VM (Caddy) ──WireGuard──▶ Mac at home (Immich + photos)
-```
+**Contents**
+
+- [Before you start](#before-you-start)
+- [Step 1: Keep the Mac awake](#step-1-keep-the-mac-awake)
+- [Step 2: Install the container engine](#step-2-install-the-container-engine)
+- [Step 3: Install Immich](#step-3-install-immich)
+- [Step 4: Add your existing photos, read-only](#step-4-add-your-existing-photos-read-only)
+- [Step 5: Configure Immich](#step-5-configure-immich)
+- [Step 6: Create the free cloud server](#step-6-create-the-free-cloud-server)
+- [Step 7: Point your hostname at the server](#step-7-point-your-hostname-at-the-server)
+- [Step 8: Connect the Mac and the server with WireGuard](#step-8-connect-the-mac-and-the-server-with-wireguard)
+- [Step 9: Add HTTPS with Caddy (on the VM)](#step-9-add-https-with-caddy-on-the-vm)
+- [Step 10: Start everything by itself after a reboot](#step-10-start-everything-by-itself-after-a-reboot)
+- [Step 11: Set up the iPhone](#step-11-set-up-the-iphone)
+- [Step 12: Back it up](#step-12-back-it-up)
+- [Optional: one album per person](#optional-one-album-per-person)
+- [Security](#security)
+- [Keeping it healthy](#keeping-it-healthy)
 
 ## Before you start
 
@@ -263,9 +278,12 @@ sudo systemctl reload caddy
 
 ## Step 10: Start everything by itself after a reboot
 
-The server side already does. On the Mac, install the two launch files. Run this from your copy of this repository:
+The server side already does. On the Mac, install the two launch files. First get a copy of this repository, and stay in that folder for the commands that follow:
 
 ```zsh
+git clone https://github.com/karthikeyan-mac/immich-home-server.git ~/immich-home-server
+cd ~/immich-home-server
+
 # WireGuard at boot (Apple Silicon: use com.local.wg-quick.homebrew.plist)
 sudo cp config/com.local.wg-quick.plist /Library/LaunchDaemons/com.local.wg-quick.plist
 sudo chown root:wheel /Library/LaunchDaemons/com.local.wg-quick.plist
@@ -299,25 +317,50 @@ A photo server is **not** a backup. Keep a second copy of:
 | Configuration | `~/immich/.env` and the two compose files |
 | Keys | `~/wg`, `~/.ssh/oracle_photos` |
 
-Time Machine can cover these; check that none of them is excluded. A draft `rsync` script is in [`config/backup-photos.sh`](config/backup-photos.sh), not yet tested.
+Time Machine can cover these; check that none of them is excluded. If you would rather copy to a second drive every night, there is a draft `rsync` script, **not yet tested**. From your copy of this repository:
+
+```zsh
+cp config/backup-photos.sh ~/immich/
+open -e ~/immich/backup-photos.sh      # set DEST (your drive) and ORIGINALS (your photo folder)
+DRY=1 zsh ~/immich/backup-photos.sh    # preview: copies nothing
+```
+
+When the preview looks right, schedule it for 03:30 each night:
+
+```zsh
+mkdir -p ~/Library/LaunchAgents
+sed "s/&lt;USER&gt;/$USER/g" config/com.local.photo-backup.plist > ~/Library/LaunchAgents/com.local.photo-backup.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.local.photo-backup.plist
+```
+
+After the first night, read `~/immich/backup.log`. If it reports "Operation not permitted", macOS is blocking access to the folder or drive.
 
 **Check:** a `.sql.gz` file appears in `~/immich/library/backups`, and you can restore a photo from the backup drive.
 
 ## Optional: one album per person
 
-The script in [`config/`](config/) creates albums through the Immich API. It only prints what it would do until you add `--apply`. On a re-run the preview may count photos already in an album; Immich skips those.
-
-`person-albums.py` makes one album per named person.
+[`config/person-albums.py`](config/person-albums.py) makes one album per named person, through the Immich API. It only prints what it would do until you add `--apply`.
 
 Create an API key (**Account Settings → API Keys**) with `asset.read`, `album.read`, `album.create`, `albumAsset.create` and `person.read`. In your own Terminal:
 
 ```zsh
 read -rs "IMMICH_API_KEY?API key: " && export IMMICH_API_KEY
+cd ~/immich-home-server
 python3 config/person-albums.py            # preview
 python3 config/person-albums.py --apply
 ```
 
 Delete the key when you are done.
+
+## Security
+
+Your login page is on the public internet, so check these:
+
+- **Immich:** a long, unique password for every account. Remove shared links you no longer need.
+- **Cloud server:** SSH by key only. `sudo sshd -T | grep -i passwordauthentication` should say `no`. If your home IP is fixed, allow port 22 from that address only.
+- **Mac:** the cloud server can reach anything on the Mac that listens on the network, not just Immich. In **System Settings → General → Sharing**, turn off Remote Login, Screen Sharing and File Sharing unless you need them. Turn on the firewall (**Network → Firewall**), but not "Block all incoming connections", then repeat the check in step 8.
+- **DNS:** turn on two-factor sign-in where your hostname is managed.
+- **Updates:** keep Immich, macOS and the server up to date.
 
 ## Keeping it healthy
 

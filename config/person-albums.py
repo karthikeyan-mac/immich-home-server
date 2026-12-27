@@ -52,13 +52,18 @@ def named_people():
         page += 1
 
 
-def person_assets(person_id):
-    ids, page = [], 1
-    while page:
-        d = call("POST", "/search/metadata", {"personIds": [person_id], "page": page, "size": 1000})["assets"]
+def asset_ids(search_filter):
+    """Every asset id that matches an Immich search filter, following the result pages."""
+    ids, cursor = [], None
+    while True:
+        body = {"filter": search_filter, "size": 1000}
+        if cursor:
+            body["cursor"] = cursor
+        d = call("POST", "/search/metadata", body)["assets"]
         ids += [a["id"] for a in d["items"]]
-        page = int(d["nextPage"]) if d.get("nextPage") else 0
-    return ids
+        cursor = d.get("nextCursor")
+        if not cursor:
+            return ids
 
 
 def main():
@@ -80,14 +85,14 @@ def main():
     for p in named_people():
         if only and p["name"].lower() not in only:
             continue
-        assets = person_assets(p["id"])
+        assets = asset_ids({"personIds": {"any": [p["id"]]}})
         name = a.prefix + p["name"]
         if len(assets) < a.min_photos:
             print(f"skip   {name}: only {len(assets)} photos")
             continue
         exists = name in albums
         if exists:
-            have = {x["id"] for x in call("GET", f"/albums/{albums[name]}").get("assets", [])}
+            have = set(asset_ids({"albumIds": {"any": [albums[name]]}}))
             assets = [i for i in assets if i not in have]
             if not assets:
                 print(f"same   {name}: nothing new ({len(have)} already in album)")
