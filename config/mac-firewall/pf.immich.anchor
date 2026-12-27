@@ -1,0 +1,7 @@
+# The cloud server (10.8.0.1) may reach Immich on this Mac (10.8.0.2) and nothing else.
+# Immich's plain-HTTP port is closed to the home network; this Mac itself can still use localhost.
+pass quick on lo0 all
+pass in quick inet proto tcp from 10.8.0.1 to 10.8.0.2 port 2283 keep state
+pass out quick inet from any to 10.8.0.1 keep state
+block in quick inet from 10.8.0.1 to any
+block in quick proto tcp from any to any port 2283

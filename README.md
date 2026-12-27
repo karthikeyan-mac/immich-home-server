@@ -206,6 +206,7 @@ Add an **A record** for `photos` with the value `<VM_PUBLIC_IP>`. With DuckDNS, 
 sudo apt -y install wireguard
 umask 077
 wg genkey | sudo tee /etc/wireguard/server.key | wg pubkey | sudo tee /etc/wireguard/server.pub
+sudo chmod 600 /etc/wireguard/server.key
 ```
 
 The line printed is `<VM_PUBLIC_KEY>`.
@@ -362,8 +363,41 @@ Your login page is on the public internet, so check these:
 - **DNS:** turn on two-factor sign-in where your hostname is managed.
 - **Updates:** keep Immich, macOS and the server up to date.
 
+### Limit wrong passwords (on the VM)
+
+[fail2ban](https://github.com/fail2ban/fail2ban) blocks an address for 1 hour after 5 wrong passwords in 10 minutes. Caddy has to write a log for it to read, without request or response headers. On the VM:
+
+```bash
+git clone https://github.com/karthikeyan-mac/immich-home-server.git ~/immich-home-server
+cd ~/immich-home-server
+sudo apt install -y fail2ban
+nano config/Caddyfile      # replace photos.example.com with your hostname
+sudo cp config/Caddyfile /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+sudo cp config/fail2ban/immich-caddy.filter.conf /etc/fail2ban/filter.d/immich-caddy.conf
+sudo cp config/fail2ban/immich.jail.local /etc/fail2ban/jail.d/immich.local
+sudo systemctl restart fail2ban
+```
+
+**Check:** `sudo fail2ban-client status immich-caddy` lists the jail. Everyone behind one home connection shares an address, so they are blocked together. To unblock: `sudo fail2ban-client set immich-caddy unbanip <IP>`.
+
+Ubuntu's image also runs `rpcbind`, which this setup does not need: `sudo systemctl disable --now rpcbind.socket rpcbind`.
+
+### Let the server reach Immich and nothing else (on the Mac)
+
+A packet filter rule set lets the cloud server reach only port 2283 on the Mac. It also closes that port to your home network: `http://localhost:2283` still works on the Mac, and phones use the public HTTPS address.
+
+```zsh
+cd ~/immich-home-server
+sudo zsh config/mac-firewall/install.sh
+```
+
+**Check:** the script prints the active rules and `{"res":"pong"}`, and the check in step 8 still passes. After your next restart, run `sudo pfctl -a immich -sr` to confirm the rules loaded; this has not yet been tested on the original build.
+
+To undo: `sudo zsh config/mac-firewall/install.sh remove`.
+
 ## Keeping it healthy
 
 - **Update Immich:** read the release notes first; see [updating-immich.md](docs/updating-immich.md).
 - **Update the VM:** `sudo apt update && sudo apt -y upgrade`
-- **Something broke?** Check OrbStack is running, then `docker compose ps` on the Mac and `sudo wg show` on both ends.
+- **Something broke?** Check OrbStack is running, then `docker compose ps` on the Mac and `sudo wg show` on both ends. If the site refuses to connect from one network only, fail2ban may have blocked that address (see [Security](#security)).

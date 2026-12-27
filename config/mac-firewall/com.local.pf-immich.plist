@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Loads the firewall rules at boot. Install to /Library/LaunchDaemons/ (root:wheel, 644). -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.local.pf-immich</string>
+  <key>ProgramArguments</key>
+  <array><string>/sbin/pfctl</string><string>-E</string><string>-f</string><string>/etc/pf.immich.conf</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>/var/log/pf-immich.log</string>
+</dict></plist>
