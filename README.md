@@ -53,6 +53,8 @@ In System Settings:
 
 ## Step 2: Install the container engine
 
+I use OrbStack, but any Docker-compatible container engine with Compose v2 (such as Docker Desktop) should work. I have only tested OrbStack.
+
 1. Download [OrbStack](https://orbstack.dev) for your chip and move it to Applications.
 2. Open it, then **Settings → General → Start at login**.
 
