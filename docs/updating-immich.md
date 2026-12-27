@@ -19,7 +19,7 @@ Check what is out: <https://github.com/immich-app/immich/releases>.
    ```zsh
    curl -s http://localhost:2283/api/server/version
    ```
-3. **Make sure nothing big is running** (Administration → Jobs). Updating during a long face or thumbnail run is allowed, but the queue state lives in Redis and restarts can drop it (see [troubleshooting](troubleshooting.md)).
+3. **Make sure nothing big is running** (Administration → Jobs). Updating during a long face or thumbnail run is allowed, but the queue state lives in Redis and restarts can drop it.
 4. **Take a database dump first.** The built-in nightly dump goes to `UPLOAD_LOCATION/backups`; check that it has files, because on the original build it was once empty. A manual dump:
    ```zsh
    docker exec -t immich_postgres pg_dumpall --clean --if-exists --username=postgres | gzip > ~/immich-db-$(date +%F).sql.gz

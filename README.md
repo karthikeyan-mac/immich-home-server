@@ -6,7 +6,7 @@ A self-hosted alternative to Google Photos and iCloud Photos: your originals sta
 
 ## Step-by-step setup
 
-The complete configuration, in order, from a bare Mac to photos on your phone. Each step ends with a **check**; don't move on until it passes. Problems met along the way are in [troubleshooting](docs/troubleshooting.md).
+The complete configuration, in order, from a bare Mac to photos on your phone. Each step ends with a **check**; don't move on until it passes.
 
 Written from a build on an Intel Mac mini, macOS 15, Immich v4, in December 2026. Menus, versions and prices change.
 
@@ -323,4 +323,4 @@ Delete the key when you are done.
 
 - **Update Immich:** read the release notes first; see [updating-immich.md](docs/updating-immich.md).
 - **Update the VM:** `sudo apt update && sudo apt -y upgrade`
-- **Something broke?** Check OrbStack is running, then `docker compose ps` on the Mac and `sudo wg show` on both ends. See the [troubleshooting table](docs/troubleshooting.md).
+- **Something broke?** Check OrbStack is running, then `docker compose ps` on the Mac and `sudo wg show` on both ends.
