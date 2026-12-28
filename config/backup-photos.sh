@@ -14,7 +14,8 @@ OPTS=(-a --itemize-changes --stats --exclude .DS_Store)
 # Refuse to run if the drive is not really mounted: otherwise rsync would fill the boot disk.
 mount | grep -q " on $DEST " || { echo "$(date): $DEST is not mounted, aborting" >&2; exit 1; }
 
-# Anything deleted or overwritten at the source is moved into _history/<date>, never destroyed.
+# The old copy of an overwritten file is moved into _history/<date>. A file deleted at the source stays
+# in the backup: Apple's rsync does not act on --delete when --backup is also given.
 rsync $OPTS --delete --backup --backup-dir="$DEST/_history/$TS/originals" \
   "$ORIGINALS" "$DEST/originals/"
 

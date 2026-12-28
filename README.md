@@ -26,6 +26,7 @@ Written from a build on an Intel Mac mini, macOS 15, Immich v4, in December 2026
 - [Step 11: Lock it down](#step-11-lock-it-down)
 - [Step 12: Set up the iPhone](#step-12-set-up-the-iphone)
 - [Step 13: Back it up](#step-13-back-it-up)
+- [Optional: tidy the folders on disk](#optional-tidy-the-folders-on-disk)
 - [Optional: one album per person](#optional-one-album-per-person)
 - [Keeping it healthy](#keeping-it-healthy)
 
@@ -90,7 +91,7 @@ Edit `.env` (template: [`config/env.example`](config/env.example)) and leave the
 UPLOAD_LOCATION=/Users/<USER>/immich/library
 DB_DATA_LOCATION=pgdata
 DB_PASSWORD=<the password you just generated>
-TZ=Europe/London   # use your time zone
+TZ=Etc/UTC   # use your time zone
 ```
 
 At the bottom of `docker-compose.yml`, add `pgdata:` under `volumes:`. The database must live in a named volume; it will not start from a Mac folder.
@@ -118,6 +119,8 @@ services:
     volumes:
       - /Users/<USER>/Pictures/MyPhotos:/mnt/photos:ro
 ```
+
+If you want to rename or regroup your folders, [do that first](#optional-tidy-the-folders-on-disk).
 
 `:ro` means Immich can read your originals but cannot change or delete them. It also means edits to details such as location are not saved for these photos.
 
@@ -361,7 +364,7 @@ A photo server is **not** a backup. Keep a second copy of:
 | Configuration | `~/immich/.env` and the two compose files |
 | Keys | `~/wg`, `~/.ssh/oracle_photos` |
 
-Time Machine can cover these; check that none of them is excluded. If you would rather copy to a second drive every night, there is a draft `rsync` script, **not yet tested**. From your copy of this repository:
+Time Machine can cover these; check that none of them is excluded. If you would rather copy to a second drive every night, there is a draft `rsync` script, **not yet tested on a real drive**. It keeps the old version of a changed file in `_history`; a file you delete on the Mac stays in the backup. From your copy of this repository:
 
 ```zsh
 cp config/backup-photos.sh ~/immich/
@@ -381,18 +384,37 @@ After the first night, read `~/immich/backup.log`. If it reports "Operation not 
 
 **Check:** a `.sql.gz` file appears in `~/immich/library/backups`, and you can restore a photo from the backup drive.
 
+## Optional: tidy the folders on disk
+
+[`config/organize-folders.py`](config/organize-folders.py) renames and groups folders from a table you write. It moves files on the Mac, so **do this before Immich imports them** if you can: to Immich a moved file is a new one, and albums and named people attached to the old one are lost.
+
+1. Edit `PLAN` in the script. The entries in it are examples. Each line is `"current path": "new path"`, relative to `~/Pictures/MyPhotos`, the folder from step 4 (set `PHOTOS_ROOT` for another folder).
+2. List every folder and file directly inside each top folder you use. For one that should stay as it is, give the same path twice.
+3. Preview, then apply (if you have not reached step 10, first run `git clone https://github.com/karthikeyan-mac/immich-home-server.git ~/immich-home-server` and edit the script in that copy):
+
+```zsh
+cd ~/immich-home-server
+python3 config/organize-folders.py            # preview and checks
+python3 config/organize-folders.py --apply
+```
+
+It changes nothing if a source is missing, a destination already exists or a folder has no entry. Applying writes an undo script, `~/organize-undo-<timestamp>.sh`; run it with `zsh` to move everything back.
+
+If Immich had already imported these folders, scan the library again afterwards, wait for the face jobs, then name people and make albums again.
+
 ## Optional: one album per person
 
-[`config/person-albums.py`](config/person-albums.py) makes one album per named person, through the Immich API. It only prints what it would do until you add `--apply`.
+[`config/person-albums.py`](config/person-albums.py) lists your named people with their photo counts and makes an album only for the ones you pick, through the Immich API. It only prints what it would do until you add `--apply`.
 
 Create an API key (**Account Settings → API Keys**) with `asset.read`, `album.read`, `album.create`, `albumAsset.create` and `person.read`. In your own Terminal:
 
 ```zsh
 read -rs "IMMICH_API_KEY?API key: " && export IMMICH_API_KEY
 cd ~/immich-home-server
-python3 config/person-albums.py            # preview
-python3 config/person-albums.py --apply
+python3 config/person-albums.py            # pick people, preview only
 ```
+
+At the prompt, type numbers such as `1,3,5-8`, or `all`; Enter quits. The preview ends with the `--apply --only ...` command that creates the albums you picked. `--only "Name,Name"` or `--all` skips the question. People with fewer than 5 photos are not listed (`--min-photos` changes that). Two people with the same name share one album, so merge duplicates first.
 
 Delete the key when you are done.
 
